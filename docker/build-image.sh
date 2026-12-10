@@ -66,3 +66,4 @@ docker build \
 
 docker image inspect "${IMAGE_NAME}" \
   --format 'Built {{.RepoTags}} ({{.Id}})'
+docker run --rm --entrypoint agent-browser "${IMAGE_NAME}" --version

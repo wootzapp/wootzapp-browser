@@ -195,6 +195,27 @@ docker compose -f docker/compose.yaml exec browser \
   chromium-runtime-entrypoint status
 ```
 
+Check the bundled agent-browser CLI:
+
+```bash
+docker compose -f docker/compose.yaml exec browser \
+  agent-browser --version
+```
+
+Open a page and capture an interactive snapshot through the browser's CDP
+endpoint:
+
+```bash
+docker compose -f docker/compose.yaml exec browser \
+  agent-browser --cdp 9222 open https://example.com
+docker compose -f docker/compose.yaml exec browser \
+  agent-browser --cdp 9222 snapshot --interactive --json
+```
+
+The Docker image pins agent-browser `0.27.3`. The CLI supplies observations
+and browser actions; an integrating application supplies any model, prompts,
+credentials, limits, and retry policy.
+
 Open the browser desktop at:
 
 ```text
@@ -419,6 +440,7 @@ deletes the stored sessions inside it.
 
 - `src/` contains the maintained source overlay copied onto Chromium.
 - `docker/` contains the local image builder and Docker/noVNC runtime.
+- `docker/agent-browser/` pins the agent-browser CLI installed in the image.
 - `README.md` documents the reproducible desktop build.
 - `LICENSE` contains the project license.
 

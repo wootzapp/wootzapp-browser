@@ -1,4 +1,6 @@
 # syntax=docker/dockerfile:1
+FROM node:24-bookworm-slim AS node-runtime
+
 FROM ubuntu:24.04
 
 ARG VCS_REF=unknown
@@ -78,6 +80,18 @@ RUN groupadd --gid "${WOOTZ_GID}" wootz \
       /opt/wootzapp \
       /home/wootz \
       /tmp/chromium-runtime
+
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-runtime /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
+RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
+WORKDIR /opt/agent-browser
+COPY agent-browser/package.json agent-browser/package-lock.json ./
+RUN npm ci --omit=dev \
+    && ln -sf /opt/agent-browser/node_modules/.bin/agent-browser \
+      /usr/local/bin/agent-browser \
+    && agent-browser --version
 
 COPY --chown=wootz:wootz build/ /opt/wootzapp/
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/chromium-runtime-entrypoint
