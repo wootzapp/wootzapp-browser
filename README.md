@@ -216,6 +216,15 @@ The Docker image pins agent-browser `0.27.3`. The CLI supplies observations
 and browser actions; an integrating application supplies any model, prompts,
 credentials, limits, and retry policy.
 
+The same pinned CLI can run on the host with Node.js 24 or later:
+
+```bash
+cd agent-browser
+npm ci
+./node_modules/.bin/agent-browser \
+  --cdp http://127.0.0.1:9222 snapshot --interactive --json
+```
+
 Open the browser desktop at:
 
 ```text
@@ -439,8 +448,8 @@ deletes the stored sessions inside it.
 ## Repository layout
 
 - `src/` contains the maintained source overlay copied onto Chromium.
+- `agent-browser/` pins the agent-browser CLI for host and Docker use.
 - `docker/` contains the local image builder and Docker/noVNC runtime.
-- `docker/agent-browser/` pins the agent-browser CLI installed in the image.
 - `README.md` documents the reproducible desktop build.
 - `LICENSE` contains the project license.
 

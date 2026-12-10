@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1.7
 FROM node:24-bookworm-slim AS node-runtime
 
 FROM ubuntu:24.04
@@ -87,7 +87,7 @@ RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
 WORKDIR /opt/agent-browser
-COPY agent-browser/package.json agent-browser/package-lock.json ./
+COPY --from=agent_browser package.json package-lock.json ./
 RUN npm ci --omit=dev \
     && ln -sf /opt/agent-browser/node_modules/.bin/agent-browser \
       /usr/local/bin/agent-browser \

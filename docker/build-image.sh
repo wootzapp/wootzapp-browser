@@ -59,6 +59,7 @@ du -sh "${BUILD_DIR}"
 
 VCS_REF="$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || echo unknown)"
 docker build \
+  --build-context "agent_browser=${REPO_ROOT}/agent-browser" \
   --build-arg "VCS_REF=${VCS_REF}" \
   --tag "${IMAGE_NAME}" \
   --file "${SCRIPT_DIR}/Dockerfile" \
