@@ -206,10 +206,14 @@ docker compose -f docker/compose.yaml exec browser \
   agent-browser --version
 ```
 
-Open a page and capture an interactive snapshot through the browser's CDP
-endpoint:
+Use a named foreground tab for headed actions, then capture an interactive
+snapshot through CDP:
 
 ```bash
+docker compose -f docker/compose.yaml exec browser \
+  agent-browser --cdp 9222 tab new --label demo
+docker compose -f docker/compose.yaml exec browser \
+  agent-browser --cdp 9222 tab demo
 docker compose -f docker/compose.yaml exec browser \
   agent-browser --cdp 9222 open https://example.com
 docker compose -f docker/compose.yaml exec browser \
