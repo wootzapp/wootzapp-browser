@@ -41,8 +41,8 @@ git clone https://chromium.googlesource.com/chromium/tools/depot_tools.git
 export PATH="$PATH:$(pwd)/depot_tools"
 ```
 
-Add the `export` command to your shell profile if you want `depot_tools`
-available in new terminals.
+Add the `export` command to a shell profile to keep `depot_tools` available in
+new terminals.
 
 ### 2. Fetch the official source
 
@@ -71,6 +71,7 @@ Generate the Release build with visible, reproducible arguments:
 
 ```bash
 gn gen out/Release --args='is_debug=false
+dcheck_always_on=false
 is_component_build=false
 symbol_level=0
 blink_symbol_level=0
@@ -80,6 +81,9 @@ ffmpeg_branding="Chrome"'
 autoninja -C out/Release chrome
 ./out/Release/chrome --version
 ```
+
+Keep `dcheck_always_on=false`; the current authoring archive store uses
+synchronous file operations.
 
 Do not apply the w8-core files until this build succeeds. This separates
 upstream setup failures from w8-core source failures.
@@ -292,10 +296,10 @@ The complete command surface is:
 | `ChromiumRL.enable` | Starts ChromiumRL tracing and selects the touch, layout, CLS, and compositor signals to collect. |
 | `ChromiumRL.disable` | Stops ChromiumRL tracing. |
 | `ChromiumRL.getTouchTraces` | Returns captured touch events and the elements attributed to them. |
-| `ChromiumRL.getLayoutTimings` | Returns per-element and frame-level layout timing information. |
+| `ChromiumRL.getLayoutTimings` | Returns element geometry and frame metrics; layout, style, and paint timings are zero placeholders. |
 | `ChromiumRL.getCLSAttribution` | Returns cumulative layout-shift entries and their attributed elements. |
-| `ChromiumRL.getCompositorLayers` | Returns compositor-layer information, including optional paint and transform details. |
-| `ChromiumRL.captureInteraction` | Collects touch, layout, CLS, and compositor signals around one interaction. |
+| `ChromiumRL.getCompositorLayers` | Returns compositor-layer information, optional paint/transform details, and GPU memory estimates from layer geometry. |
+| `ChromiumRL.captureInteraction` | Returns buffered touch, layout, CLS, and compositor signals immediately without performing an interaction; target and duration are ignored. |
 | `ChromiumRL.getVisualHash` | Returns a hash of the current visual state and whether a visual update occurred. |
 | `ChromiumRL.captureStateSnapshot` | Captures the semantic and visual node state used by the earlier state-comparison API. |
 | `ChromiumRL.computeStateDiff` | Compares the current page with a supplied state snapshot. |
@@ -306,8 +310,10 @@ The complete command surface is:
 | `ChromiumRL.compareStructuredSnapshots` | Compares two supplied structured snapshots without reading the live document. |
 | `ChromiumRL.captureSnapshotDiff` | Captures the live after-state and compares it with a supplied before-snapshot in one call. |
 | `ChromiumRL.getModelDOM` | Builds model-facing structured DOM data from a supplied snapshot without recapturing the page. |
-| `ChromiumRL.startDOMDiff` | Starts live DOM-difference tracking. Its first report represents the initial state. |
+| `ChromiumRL.startDOMDiff` | Starts observing DOM mutations and emits diffs when mutations occur. |
 | `ChromiumRL.stopDOMDiff` | Stops live DOM-difference tracking. |
+
+Optional filters on touch, layout, and CLS queries are currently ignored.
 
 The domain can also emit `domDiffOccurred`, `layoutShiftDetected`,
 `touchInteractionCompleted`, and `layerTreeChanged` events. The exact command
@@ -320,8 +326,8 @@ the Chrome DevTools Protocol and decide how to store or use their responses.
 
 ### Structured capture example
 
-After connecting to the WebSocket URL returned by `/json/version`, a CDP
-client can send:
+Connect to a page WebSocket returned by `/json/list`, or attach to a page
+target through the browser WebSocket. A CDP client can then send:
 
 ```json
 {
@@ -352,98 +358,137 @@ recapturing the live page:
 
 The placeholder represents the complete snapshot object, not a string.
 
-## Authoring modes
+## Authoring capture and replay
 
-The browser supports normal browsing, capture, and replay.
+Authoring has two separate browser runs. Capture visits the live site and
+writes an archive. Replay reads that archive. Both runs must use the same
+profile and session name.
 
-### Normal browsing
+`AUTHORING_MODE=off` runs normal browsing and is the default.
 
-Launch without either authoring mode flag to browse normally. No authoring
-archive is written or read:
+Capture appends to the named session. Use a new session name for a fresh
+recording.
+
+### Capture with Docker
 
 ```bash
-./out/Release/chrome --user-data-dir=/tmp/w8-core-normal https://example.com
+export CHROMIUM_IMAGE_NAME=wootzapp/w8-core:local
+export CHROMIUM_PROFILE_VOLUME=w8-authoring-example
+export CHROMIUM_START_URL=https://example.com
+export AUTHORING_MODE=capture
+export AUTHORING_SESSION=example
+
+docker compose -f docker/compose.yaml up -d --wait --force-recreate
 ```
 
-### Session configuration
-
-Direct capture and replay launches use these flags:
+Use the browser through noVNC and complete the flow that must be recorded:
 
 ```text
---wootz-authoring-capture
---wootz-authoring-replay
---wootz-authoring-session=<session-name>
+http://127.0.0.1:6080/vnc.html?resize=scale&autoconnect=1&path=websockify
 ```
 
-Capture stores supported browser responses and state for the named session.
-Replay serves that stored session without silently treating live network data
-as recorded evidence. If no session is supplied, the browser uses `default`.
-Capture and replay must use the same session name and the same browser
-profile. Using a different profile points the browser at a different archive.
-
-### Start capture mode
-
-Run capture with a dedicated profile and a named session:
+Wait for the final requests and client-state snapshot, then check the archive:
 
 ```bash
-./out/Release/chrome --user-data-dir=/tmp/w8-core-authoring --remote-debugging-port=9222 --wootz-authoring-capture --wootz-authoring-session=my-session https://example.com
+sleep 3
+docker compose -f docker/compose.yaml exec browser sh -c \
+  'test -s /home/wootz/wootz-browser-sessions/Default/WootzAuthoring/sessions/example/index.jsonl'
+docker compose -f docker/compose.yaml exec browser find \
+  /home/wootz/wootz-browser-sessions/Default/WootzAuthoring/sessions/example \
+  -maxdepth 2 -type f
 ```
 
-Captured data is stored under:
+Stop and remove only the capture container. The named profile volume keeps the
+archive:
+
+```bash
+docker compose -f docker/compose.yaml stop browser
+docker compose -f docker/compose.yaml rm -f browser
+```
+
+### Replay with Docker
+
+Keep `CHROMIUM_IMAGE_NAME`, `CHROMIUM_PROFILE_VOLUME`, and
+`CHROMIUM_START_URL` unchanged. Change only the mode:
+
+```bash
+export AUTHORING_MODE=replay
+
+docker compose -f docker/compose.yaml up -d --wait --force-recreate
+docker compose -f docker/compose.yaml exec browser \
+  agent-browser --cdp 9222 snapshot --interactive --json
+```
+
+Replay automatically adds `MAP * 0.0.0.0` as the host resolver rule. Set
+`CHROMIUM_HOST_RESOLVER_RULES` only to replace that rule. Do not set
+`CHROMIUM_RESET_PROFILE=1` for replay; it deletes the archive with the profile.
+
+### Direct browser commands
+
+Capture:
+
+```bash
+./out/Release/chrome \
+  --user-data-dir=/tmp/w8-authoring-profile \
+  --remote-debugging-address=127.0.0.1 \
+  --remote-debugging-port=9222 \
+  '--remote-allow-origins=*' \
+  --wootz-authoring-capture \
+  --wootz-authoring-session=example \
+  https://example.com
+```
+
+After the final page action, wait three seconds and close the capture browser.
+Replay with the same profile, session, and start URL:
+
+```bash
+./out/Release/chrome \
+  --user-data-dir=/tmp/w8-authoring-profile \
+  --remote-debugging-address=127.0.0.1 \
+  --remote-debugging-port=9222 \
+  '--remote-allow-origins=*' \
+  --wootz-authoring-replay \
+  --wootz-authoring-session=example \
+  '--host-resolver-rules=MAP * 0.0.0.0' \
+  https://example.com
+```
+
+The direct archive is stored at:
 
 ```text
-/tmp/w8-core-authoring/Default/WootzAuthoring/sessions/my-session/
+/tmp/w8-authoring-profile/Default/WootzAuthoring/sessions/example/
+├── index.jsonl
+└── payloads/sha256_...
 ```
 
-The archive contains an `index.jsonl` request index and stored payloads.
-Verify that capture produced data before starting replay:
+### Internal flow
 
-```bash
-test -s /tmp/w8-core-authoring/Default/WootzAuthoring/sessions/my-session/index.jsonl
-find /tmp/w8-core-authoring/Default/WootzAuthoring/sessions/my-session -maxdepth 2 -type f
-```
+Capture proxies navigation, document, worker, and service-worker requests.
+It clears IndexedDB, CacheStorage, and service workers, but keeps cookies and
+`localStorage`.
+Each completed response is stored once by content hash under `payloads/`.
+`index.jsonl` holds `response`, `redirect`, `storage_state`, `cookie_state`,
+and `same_document_route` records. Cookies and `localStorage` are sampled after
+page load and two seconds after the last captured response.
 
-### What capture stores
+Replay loads the index, clears live cookies and application storage, restores
+the archived cookies and `localStorage`, then releases page requests. Request
+matching checks the exact request first, followed by normalized fields,
+static/document query fallbacks, scored fields, and document/SPA shell fallbacks.
+An unmatched proxied request receives a `404` replay-miss response.
 
-Capture records supported HTTP and HTTPS responses, redirects, response
-payloads, same-document routes used by single-page applications,
-`localStorage` for visited origins, and cookies for visited hosts. Main
-document loading bypasses service workers and the HTTP cache so supported
-requests reach the capture path.
+WebSocket traffic is not recorded. Replay creates an open, silent WebSocket:
+outgoing frames are discarded and no incoming frames are produced.
 
-At capture startup, w8-core clears IndexedDB, CacheStorage, and service
-workers in the default storage partition. It keeps existing cookies and
-`localStorage` so the selected browser profile can retain sign-in and site
-state.
+### Boundaries
 
-### Start replay mode
-
-Close the capture browser, then reuse the same profile and session:
-
-```bash
-./out/Release/chrome --user-data-dir=/tmp/w8-core-authoring --remote-debugging-port=9222 --wootz-authoring-replay --wootz-authoring-session=my-session '--host-resolver-rules=MAP * 0.0.0.0' https://example.com
-```
-
-The resolver rule prevents an unintended live-network fallback during an
-offline replay. A different profile or session name will not contain the
-captured data.
-
-### What replay restores
-
-Replay restores archived cookies and `localStorage`, serves stored responses
-and redirects, supports captured same-document routes, and provides a
-synthetic WebSocket connection for offline use. Before restoring the archive,
-it clears the corresponding live application state so that stale state does
-not override the recording.
-
-If a request cannot be matched in strict replay, w8-core returns a replay-miss
-response instead of silently fetching that resource from the network. The
-host-resolver rule in the example provides an additional network boundary for
-the direct browser launch.
-
-Closing and reopening the browser does not remove the authoring session as
-long as the same `--user-data-dir` remains on disk. Deleting that profile also
-deletes the stored sessions inside it.
+- Response bodies larger than 50 MiB are not archived.
+- IndexedDB, CacheStorage, and service workers are cleared but not archived.
+- `HEAD`, `OPTIONS`, server-sent events, and ping requests are not captured;
+  replay returns a synthetic `204` for them.
+- Downloads, prefetch, DevTools, and early-hints factories are not proxied.
+  Keep the resolver rule enabled for an offline boundary.
+- If both mode flags are supplied, replay mode takes precedence.
 
 ## Repository layout
 

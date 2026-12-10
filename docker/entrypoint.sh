@@ -15,6 +15,8 @@ NOVNC_PORT_VALUE="${NOVNC_PORT:-6080}"
 VNC_SCREEN_VALUE="${VNC_SCREEN:-1365x768x24}"
 WINDOW_WIDTH="${CHROMIUM_WINDOW_WIDTH:-1365}"
 WINDOW_HEIGHT="${CHROMIUM_WINDOW_HEIGHT:-768}"
+AUTHORING_MODE_VALUE="${AUTHORING_MODE:-off}"
+AUTHORING_SESSION_VALUE="${AUTHORING_SESSION:-default}"
 
 CHROMIUM_PID=""
 SOCAT_PID=""
@@ -87,6 +89,7 @@ status_command() {
 
   if [ "${quiet}" -eq 0 ]; then
     echo "Browser: ${browser}"
+    echo "Authoring: ${AUTHORING_MODE_VALUE} (session ${AUTHORING_SESSION_VALUE})"
     echo "CDP: http://127.0.0.1:${CDP_PUBLIC_PORT:-${PUBLIC_CDP_PORT}}/json/version"
     if ! enabled "${CHROMIUM_HEADLESS:-0}"; then
       echo "noVNC: http://127.0.0.1:${NOVNC_PUBLIC_PORT:-${NOVNC_PORT_VALUE}}/vnc.html?resize=scale&autoconnect=1&path=websockify"
@@ -164,6 +167,22 @@ prepare_profile() {
     "${PROFILE_DIR}/SingletonCookie"
 }
 
+validate_authoring() {
+  case "${AUTHORING_MODE_VALUE}" in
+    off|capture|replay) ;;
+    *)
+      log "invalid AUTHORING_MODE: ${AUTHORING_MODE_VALUE}"
+      return 1
+      ;;
+  esac
+  case "${AUTHORING_SESSION_VALUE}" in
+    ""|.|..|*[!A-Za-z0-9._-]*)
+      log "invalid AUTHORING_SESSION: ${AUTHORING_SESSION_VALUE}"
+      return 1
+      ;;
+  esac
+}
+
 start_display() {
   local display_number="${DISPLAY_VALUE#:}"
   display_number="${display_number%%.*}"
@@ -212,10 +231,26 @@ start_browser() {
     args+=("--ozone-platform=x11" "--disable-gpu" "--disable-accelerated-2d-canvas")
   fi
 
+  case "${AUTHORING_MODE_VALUE}" in
+    capture)
+      args+=("--wootz-authoring-capture" "--wootz-authoring-session=${AUTHORING_SESSION_VALUE}")
+      ;;
+    replay)
+      args+=("--wootz-authoring-replay" "--wootz-authoring-session=${AUTHORING_SESSION_VALUE}")
+      ;;
+  esac
+
   if [ -n "${CHROMIUM_EXTRA_ARGS:-}" ]; then
     local extra_args=()
     read -r -a extra_args <<< "${CHROMIUM_EXTRA_ARGS}"
     args+=("${extra_args[@]}")
+  fi
+  local host_resolver_rules="${CHROMIUM_HOST_RESOLVER_RULES:-}"
+  if [ "${AUTHORING_MODE_VALUE}" = "replay" ] && [ -z "${host_resolver_rules}" ]; then
+    host_resolver_rules="MAP * 0.0.0.0"
+  fi
+  if [ -n "${host_resolver_rules}" ]; then
+    args+=("--host-resolver-rules=${host_resolver_rules}")
   fi
   args+=("${START_URL}")
 
@@ -228,6 +263,7 @@ start_browser() {
 }
 
 serve() {
+  validate_authoring
   prepare_profile
   if ! enabled "${CHROMIUM_HEADLESS:-0}"; then
     start_display

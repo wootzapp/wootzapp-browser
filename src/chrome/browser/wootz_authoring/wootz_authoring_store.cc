@@ -1506,7 +1506,12 @@ bool WootzAuthoringStore::LoadResponse(const network::ResourceRequest& request,
     if (route_it != same_document_routes_.end()) {
       const std::string shell_key =
           MakeRequestKey("GET", GURL(route_it->second));
-      auto shell_it = entries_.find(shell_key);
+      auto shell_it = std::as_const(entries_).find(shell_key);
+      if (shell_it == entries_.end()) {
+        network::ResourceRequest shell_request = request;
+        shell_request.url = GURL(route_it->second);
+        shell_it = FindDocumentFallback(shell_request, kNoRequestBodyDigest);
+      }
       if (shell_it != entries_.end()) {
         it = shell_it;
         LOG(ERROR) << " [WootzAuthoring] Replay SPA route fallback "

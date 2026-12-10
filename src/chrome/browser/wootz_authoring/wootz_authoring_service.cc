@@ -240,9 +240,7 @@ void WootzAuthoringService::OnClientStateSnapshot(
   for (const WootzAuthoringStore::StorageState& state : storage_states) {
     store_->SaveStorageState(state.origin, state.local_storage);
   }
-  if (!cookies.empty()) {
-    store_->SaveCookieState(std::move(cookies));
-  }
+  store_->SaveCookieState(std::move(cookies));
 }
 
 base::WeakPtr<WootzAuthoringService> WootzAuthoringService::GetWeakPtr() {
