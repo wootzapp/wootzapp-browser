@@ -23,6 +23,7 @@ checkout before the final browser build.
 - At least 32 GiB RAM and 200 GiB free disk space.
 - Git, Python 3, and the packages installed by Chromium's dependency script.
 - A fast Linux filesystem. On WSL, avoid building under `/mnt/c`.
+- Docker with the Compose plugin for the optional Docker/noVNC runtime.
 
 Do not apply the overlay to a Chromium checkout containing unrelated local
 changes. Keep the Chromium checkout and this repository beside each other.
@@ -134,9 +135,8 @@ Headed mode opens the normal desktop window and exposes CDP locally:
 ```
 
 This requires a working desktop display. Use a different `--user-data-dir`
-when another browser process is already using this profile. For a remote
-server, use the Docker/noVNC browser harness documented in the
-[`w8-domdiff-bench` runbook](https://github.com/wootzapp/w8-domdiff-bench/blob/w8-reproducible/docs/runbook.md#browser-runtime).
+when another browser process is already using this profile. Use the
+Docker/noVNC runtime below when the build machine has no desktop display.
 
 ### Headless mode
 
@@ -162,25 +162,79 @@ connect to the browser.
 
 ### Docker and noVNC
 
-The benchmark repository packages a local w8-core build into an image and
-assigns conflict-free host ports. Follow its browser-build instructions
-first. Once its Python package and runtime configuration exist, run these
-commands from the `w8-domdiff-bench` repository root:
+The Docker runtime packages an existing `out/Release` build with Xvfb, VNC,
+and noVNC. Run the image builder from the `wootzapp-browser` repository and
+pass the path to the Chromium `src/` directory:
 
 ```bash
-source .venv/bin/activate
-python -m w8bench.task_recorder.browser_runtime configure
-docker compose --env-file .env up -d --wait w8-core
-python -m w8bench.task_recorder.browser_runtime status
+CHROMIUM_IMAGE_NAME=wootzapp/w8-core:local \
+  ./docker/build-image.sh ../chromium/src
 ```
 
-The status command prints the CDP and noVNC URLs. It also verifies the
-browser, container health, and bundled agent-browser command.
+The build command stages only the runtime dependencies reported by the
+Release target, checks the staged browser, builds the image, and inspects the
+result. Rebuild Chromium first when source or protocol files change.
 
-Stop this checkout's container with:
+Start the local image:
 
 ```bash
-docker compose --env-file .env down
+CHROMIUM_IMAGE_NAME=wootzapp/w8-core:local \
+  docker compose -f docker/compose.yaml up -d --wait
+```
+
+To use the hosted image instead, skip the local image build and run:
+
+```bash
+docker compose -f docker/compose.yaml up -d --wait
+```
+
+Check the browser and print its endpoints:
+
+```bash
+docker compose -f docker/compose.yaml exec browser \
+  chromium-runtime-entrypoint status
+```
+
+Open the browser desktop at:
+
+```text
+http://127.0.0.1:6080/vnc.html?resize=scale&autoconnect=1&path=websockify
+```
+
+When Docker runs on a remote server, forward noVNC from the computer where
+the browser window will be opened:
+
+```bash
+ssh -N -L 6080:127.0.0.1:6080 user@SERVER_ADDRESS
+```
+
+CDP is available at:
+
+```text
+http://127.0.0.1:9222/json/version
+```
+
+The supplied local and hosted images use container ports `9222` for CDP,
+`6080` for noVNC, and `5900` for VNC. Change the host ports without editing
+the Compose file:
+
+```bash
+CDP_HOST_PORT=49335 \
+NOVNC_HOST_PORT=16191 \
+VNC_HOST_PORT=15911 \
+CHROMIUM_IMAGE_NAME=wootzapp/w8-core:local \
+  docker compose -f docker/compose.yaml up -d --wait
+```
+
+With these values, open noVNC at
+`http://127.0.0.1:16191/vnc.html?resize=scale&autoconnect=1&path=websockify`.
+The `CDP_CONTAINER_PORT`, `NOVNC_CONTAINER_PORT`, and `VNC_CONTAINER_PORT`
+variables are available for an image that uses different internal ports.
+
+Stop and remove the container while retaining its profile volume:
+
+```bash
+docker compose -f docker/compose.yaml down
 ```
 
 ## What the overlay provides
@@ -364,11 +418,12 @@ deletes the stored sessions inside it.
 ## Repository layout
 
 - `src/` contains the maintained source overlay copied onto Chromium.
+- `docker/` contains the local image builder and Docker/noVNC runtime.
 - `README.md` documents the reproducible desktop build.
 - `LICENSE` contains the project license.
 
-Runtime packaging, task recording, and model credentials belong to the tool
-that embeds this browser; they are intentionally not duplicated here.
+Generated browser runtime files are staged under `docker/build/` and are not
+committed.
 
 ## License
 

@@ -1,0 +1,34 @@
+name: wootzapp-browser
+
+services:
+  browser:
+    image: ${CHROMIUM_IMAGE_NAME:-wootzapp/w8-core:latest}
+    pull_policy: missing
+    platform: ${CHROMIUM_PLATFORM:-linux/amd64}
+    container_name: ${CHROMIUM_CONTAINER_NAME:-w8-core-browser}
+    restart: unless-stopped
+    shm_size: ${CHROMIUM_SHM_SIZE:-2gb}
+    cap_add:
+      - SYS_NICE
+    ports:
+      - "127.0.0.1:${CDP_HOST_PORT:-9222}:${CDP_CONTAINER_PORT:-9222}"
+      - "127.0.0.1:${NOVNC_HOST_PORT:-6080}:${NOVNC_CONTAINER_PORT:-6080}"
+      - "127.0.0.1:${VNC_HOST_PORT:-5900}:${VNC_CONTAINER_PORT:-5900}"
+    environment:
+      CDP_PORT: ${CDP_CONTAINER_PORT:-9222}
+      CDP_PUBLIC_PORT: ${CDP_HOST_PORT:-9222}
+      CHROMIUM_CDP_PORT: ${CHROMIUM_PRIVATE_CDP_PORT:-9223}
+      CHROMIUM_HEADLESS: ${CHROMIUM_HEADLESS:-0}
+      CHROMIUM_RESET_PROFILE: ${CHROMIUM_RESET_PROFILE:-0}
+      CHROMIUM_START_URL: ${CHROMIUM_START_URL:-about:blank}
+      CHROMIUM_EXTRA_ARGS: ${CHROMIUM_EXTRA_ARGS:-}
+      NOVNC_PORT: ${NOVNC_CONTAINER_PORT:-6080}
+      NOVNC_PUBLIC_PORT: ${NOVNC_HOST_PORT:-6080}
+      VNC_PORT: ${VNC_CONTAINER_PORT:-5900}
+      VNC_SCREEN: ${VNC_SCREEN:-1365x768x24}
+    volumes:
+      - browser-profile:/home/wootz/wootz-browser-sessions
+
+volumes:
+  browser-profile:
+    name: ${CHROMIUM_PROFILE_VOLUME:-w8-core-profile}
