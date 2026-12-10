@@ -984,12 +984,6 @@ class ReplayRequest final : public network::mojom::URLLoader {
     }
 
     auto head = BuildReplayResponseHead(response_);
-    if (response_.payload.empty()) {
-      client_->OnReceiveResponse(std::move(head), {}, std::nullopt);
-      Complete(net::OK);
-      return;
-    }
-
     mojo::ScopedDataPipeProducerHandle producer;
     mojo::ScopedDataPipeConsumerHandle consumer;
     if (!CreateDefaultDataPipe(&producer, &consumer)) {
@@ -999,6 +993,12 @@ class ReplayRequest final : public network::mojom::URLLoader {
 
     client_->OnReceiveResponse(std::move(head), std::move(consumer),
                                std::nullopt);
+    if (response_.payload.empty()) {
+      // The renderer still needs a body pipe that signals end-of-stream.
+      producer.reset();
+      Complete(net::OK);
+      return;
+    }
     producer_ = std::make_unique<mojo::DataPipeProducer>(std::move(producer));
     producer_->Write(
         std::make_unique<StringDataSource>(std::move(response_.payload)),

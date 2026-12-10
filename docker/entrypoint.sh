@@ -105,11 +105,60 @@ stop_pid() {
   fi
 }
 
+request_browser_close() {
+  timeout 3s node - "${PRIVATE_CDP_PORT}" <<'JS'
+const cdpPort = process.argv[2];
+setTimeout(() => process.exit(1), 2000);
+(async () => {
+  try {
+    const response = await fetch(`http://127.0.0.1:${cdpPort}/json/version`, {
+      signal: AbortSignal.timeout(1000),
+    });
+    if (!response.ok) process.exit(1);
+    const version = await response.json();
+    const socket = new WebSocket(version.webSocketDebuggerUrl);
+    socket.addEventListener('open', () => {
+      socket.send(JSON.stringify({id: 1, method: 'Browser.close'}));
+    });
+    socket.addEventListener('message', event => {
+      try {
+        const message = JSON.parse(event.data);
+        if (message.id === 1) process.exit(message.error ? 1 : 0);
+      } catch {
+        process.exit(1);
+      }
+    });
+    socket.addEventListener('close', () => process.exit(0));
+    socket.addEventListener('error', () => process.exit(1));
+  } catch {
+    process.exit(1);
+  }
+})();
+JS
+}
+
+stop_browser() {
+  if [ -z "${CHROMIUM_PID}" ] || ! kill -0 "${CHROMIUM_PID}" 2>/dev/null; then
+    return 0
+  fi
+  log "closing Chromium"
+  if request_browser_close; then
+    for _ in $(seq 1 40); do
+      if ! kill -0 "${CHROMIUM_PID}" 2>/dev/null; then
+        wait "${CHROMIUM_PID}" 2>/dev/null || true
+        return 0
+      fi
+      sleep 0.1
+    done
+  fi
+  stop_pid "${CHROMIUM_PID}"
+}
+
 cleanup() {
+  stop_browser
   stop_pid "${SOCAT_PID}"
   stop_pid "${NOVNC_PID}"
   stop_pid "${VNC_PID}"
-  stop_pid "${CHROMIUM_PID}"
   stop_pid "${XVFB_PID}"
 }
 

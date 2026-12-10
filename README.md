@@ -429,7 +429,7 @@ Capture:
 
 ```bash
 ./out/Release/chrome \
-  --user-data-dir=/tmp/w8-authoring-profile \
+  --user-data-dir="$HOME/.local/share/w8-authoring" \
   --remote-debugging-address=127.0.0.1 \
   --remote-debugging-port=9222 \
   '--remote-allow-origins=*' \
@@ -443,7 +443,7 @@ Replay with the same profile, session, and start URL:
 
 ```bash
 ./out/Release/chrome \
-  --user-data-dir=/tmp/w8-authoring-profile \
+  --user-data-dir="$HOME/.local/share/w8-authoring" \
   --remote-debugging-address=127.0.0.1 \
   --remote-debugging-port=9222 \
   '--remote-allow-origins=*' \
@@ -456,7 +456,7 @@ Replay with the same profile, session, and start URL:
 The direct archive is stored at:
 
 ```text
-/tmp/w8-authoring-profile/Default/WootzAuthoring/sessions/example/
+~/.local/share/w8-authoring/Default/WootzAuthoring/sessions/example/
 ├── index.jsonl
 └── payloads/sha256_...
 ```
