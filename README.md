@@ -50,9 +50,7 @@ new terminals.
 mkdir -p chromium
 cd chromium
 fetch --nohooks --no-history chromium
-gclient sync --nohooks \
-  --revision src@refs/tags/152.0.7948.0 \
-  --reset --upstream -D --force --no-history --shallow
+gclient sync --nohooks --revision src@refs/tags/152.0.7948.0 --reset --upstream -D --force --no-history --shallow
 ```
 
 The fetch creates `chromium/src/` and the `.gclient` configuration.
@@ -70,14 +68,7 @@ gclient runhooks
 Generate the Release build with visible, reproducible arguments:
 
 ```bash
-gn gen out/Release --args='is_debug=false
-dcheck_always_on=false
-is_component_build=false
-symbol_level=0
-blink_symbol_level=0
-v8_symbol_level=0
-proprietary_codecs=true
-ffmpeg_branding="Chrome"'
+gn gen out/Release --args='is_debug=false dcheck_always_on=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 proprietary_codecs=true ffmpeg_branding="Chrome"'
 autoninja -C out/Release chrome
 ./out/Release/chrome --version
 ```
@@ -105,7 +96,6 @@ The workspace now contains `chromium/`, `depot_tools/`, and
 ### 6. Apply the overlay
 
 ```bash
-sudo chmod -R u+w chromium/src/
 cp -r wootzapp-browser/src/* chromium/src/
 ```
 
@@ -127,31 +117,45 @@ The second build reuses the Release arguments stored in `out/Release`.
 
 ## Run the built browser
 
-Run these commands from the Chromium `src/` directory after the w8-core
-rebuild completes.
+Run the native commands from Chromium's `src/` directory. Profiles are kept
+under `~/.local/share/`; close a running browser before reusing its profile.
+
+Native launches require a working Chromium sandbox. For a host reporting
+`No usable sandbox!`, use Docker or configure the host sandbox first.
 
 ### Headed mode
 
-Headed mode opens the normal desktop window and exposes CDP locally:
+Headed mode opens a visible browser window. It needs a desktop display;
+Docker/noVNC provides a display on servers without a desktop.
 
 ```bash
-./out/Release/chrome --user-data-dir=/tmp/w8-core-profile --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 '--remote-allow-origins=*' about:blank
+./out/Release/chrome --user-data-dir="$HOME/.local/share/w8-browser" --remote-debugging-port=9222 '--remote-allow-origins=*' about:blank
 ```
-
-This requires a working desktop display. Use a different `--user-data-dir`
-when another browser process is already using this profile. Use the
-Docker/noVNC runtime below when the build machine has no desktop display.
 
 ### Headless mode
 
-Headless mode runs without a visible browser window:
+Headless mode runs without a visible window or desktop display. CDP remains
+available for browser actions and observations.
 
 ```bash
-./out/Release/chrome --headless=new --disable-gpu --user-data-dir=/tmp/w8-core-profile --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 '--remote-allow-origins=*' about:blank
+./out/Release/chrome --headless=new --disable-gpu --user-data-dir="$HOME/.local/share/w8-browser" --remote-debugging-port=9222 '--remote-allow-origins=*' about:blank
 ```
 
-Replace `about:blank` with a URL to open a specific page. Add other Chromium
-flags before the URL.
+### Open a specific website
+
+The final argument selects the starting website. Browser flags go before it.
+
+Headed:
+
+```bash
+./out/Release/chrome --user-data-dir="$HOME/.local/share/w8-browser" --remote-debugging-port=9222 '--remote-allow-origins=*' https://example.com
+```
+
+Headless:
+
+```bash
+./out/Release/chrome --headless=new --disable-gpu --user-data-dir="$HOME/.local/share/w8-browser" --remote-debugging-port=9222 '--remote-allow-origins=*' https://example.com
+```
 
 ### Check CDP
 
@@ -164,126 +168,144 @@ http://127.0.0.1:9222/json/version
 The response includes `webSocketDebuggerUrl`, which CDP clients use to
 connect to the browser.
 
-### Docker and noVNC
+## Docker runtime
 
-The Docker runtime packages an existing `out/Release` build with Xvfb, VNC,
-and noVNC. Run the image builder from the `wootzapp-browser` repository and
-pass the path to the Chromium `src/` directory:
-
-```bash
-CHROMIUM_IMAGE_NAME=wootzapp/w8-core:local \
-  ./docker/build-image.sh ../chromium/src
-```
-
-The build command stages only the runtime dependencies reported by the
-Release target, checks the staged browser, builds the image, and inspects the
-result. Rebuild Chromium first when source or protocol files change.
-
-Start the local image:
+Docker packages the built browser with CDP, agent-browser, and an optional
+noVNC desktop. Build the image once from the overlay repository root:
 
 ```bash
-CHROMIUM_IMAGE_NAME=wootzapp/w8-core:local \
-  docker compose -f docker/compose.yaml up -d --wait
+CHROMIUM_IMAGE_NAME=wootzapp/w8-core:local ./docker/build-image.sh ../chromium/src
 ```
 
-To use the hosted image instead, skip the local image build and run:
+The argument points to Chromium's `src/` directory. Source or protocol changes
+require a browser rebuild and a new image; starting another session does not.
+
+Run the Docker commands below from `wootzapp-browser/docker/`:
 
 ```bash
-docker compose -f docker/compose.yaml up -d --wait
+cd docker
 ```
 
-Check the browser and print its endpoints:
+Select one image. Local image:
 
 ```bash
-docker compose -f docker/compose.yaml exec browser \
-  chromium-runtime-entrypoint status
+export CHROMIUM_IMAGE_NAME=wootzapp/w8-core:local
 ```
 
-Check the bundled agent-browser CLI:
+Hosted image, without a local build:
 
 ```bash
-docker compose -f docker/compose.yaml exec browser \
-  agent-browser --version
+export CHROMIUM_IMAGE_NAME=wootzapp/w8-core:latest
 ```
 
-Use a named foreground tab for headed actions, then capture an interactive
-snapshot through CDP:
+### Headed browser
+
+Headed mode starts the browser on a virtual display. noVNC shows that desktop
+in a web browser; headed mode is the default.
 
 ```bash
-docker compose -f docker/compose.yaml exec browser \
-  agent-browser --cdp 9222 tab new --label demo
-docker compose -f docker/compose.yaml exec browser \
-  agent-browser --cdp 9222 tab demo
-docker compose -f docker/compose.yaml exec browser \
-  agent-browser --cdp 9222 open https://example.com
-docker compose -f docker/compose.yaml exec browser \
-  agent-browser --cdp 9222 snapshot --interactive --json
+AUTHORING_MODE=off CHROMIUM_HEADLESS=0 docker compose up -d --wait
 ```
 
-The Docker image pins agent-browser `0.27.3`. The CLI supplies observations
-and browser actions; an integrating application supplies any model, prompts,
-credentials, limits, and retry policy.
-
-The same pinned CLI can run on the host with Node.js 24 or later:
-
-```bash
-cd agent-browser
-npm ci
-./node_modules/.bin/agent-browser \
-  --cdp http://127.0.0.1:9222 snapshot --interactive --json
-```
-
-Open the browser desktop at:
+Open the desktop:
 
 ```text
 http://127.0.0.1:6080/vnc.html?resize=scale&autoconnect=1&path=websockify
 ```
 
-When Docker runs on a remote server, forward noVNC from the computer where
-the browser window will be opened:
+### Headless browser
+
+Headless mode exposes the same CDP endpoint without starting Xvfb, VNC, or
+noVNC. It is suitable for automation and CI.
+
+```bash
+AUTHORING_MODE=off CHROMIUM_HEADLESS=1 docker compose up -d --wait
+```
+
+### Open a specific website
+
+`CHROMIUM_START_URL` selects the starting page. Set `CHROMIUM_HEADLESS` to `0`
+for the noVNC desktop or `1` for headless automation.
+
+Headed:
+
+```bash
+AUTHORING_MODE=off CHROMIUM_HEADLESS=0 CHROMIUM_START_URL=https://example.com docker compose up -d --wait
+```
+
+Headless:
+
+```bash
+AUTHORING_MODE=off CHROMIUM_HEADLESS=1 CHROMIUM_START_URL=https://example.com docker compose up -d --wait
+```
+
+Additional browser flags go in `CHROMIUM_EXTRA_ARGS`:
+
+```bash
+CHROMIUM_EXTRA_ARGS="--disable-extensions" docker compose up -d --wait
+```
+
+### Status, ports, and shutdown
+
+Status checks CDP and prints the browser version and endpoints:
+
+```bash
+docker compose exec browser chromium-runtime-entrypoint status
+docker compose exec browser chromium-runtime-entrypoint version
+```
+
+```text
+CDP:   http://127.0.0.1:9222/json/version
+noVNC: http://127.0.0.1:6080/vnc.html?resize=scale&autoconnect=1&path=websockify
+VNC:   127.0.0.1:5900
+```
+
+Different host ports:
+
+```bash
+CDP_HOST_PORT=19322 NOVNC_HOST_PORT=16380 VNC_HOST_PORT=15980 docker compose up -d --wait
+```
+
+The noVNC link then uses port `16380`. Images with different internal ports
+can set `CDP_CONTAINER_PORT`, `NOVNC_CONTAINER_PORT`, and `VNC_CONTAINER_PORT`.
+
+For Docker on a remote server, forward the noVNC port from a local terminal:
 
 ```bash
 ssh -N -L 6080:127.0.0.1:6080 user@SERVER_ADDRESS
 ```
 
-CDP is available at:
-
-```text
-http://127.0.0.1:9222/json/version
-```
-
-The supplied local and hosted images use container ports `9222` for CDP,
-`6080` for noVNC, and `5900` for VNC. Change the host ports without editing
-the Compose file:
-
-```bash
-CDP_HOST_PORT=49335 \
-NOVNC_HOST_PORT=16191 \
-VNC_HOST_PORT=15911 \
-CHROMIUM_IMAGE_NAME=wootzapp/w8-core:local \
-  docker compose -f docker/compose.yaml up -d --wait
-```
-
-With these values, open noVNC at
-`http://127.0.0.1:16191/vnc.html?resize=scale&autoconnect=1&path=websockify`.
-The `CDP_CONTAINER_PORT`, `NOVNC_CONTAINER_PORT`, and `VNC_CONTAINER_PORT`
-variables are available for an image that uses different internal ports.
-
 Stop and remove the container while retaining its profile volume:
 
 ```bash
-docker compose -f docker/compose.yaml down
+docker compose down
 ```
 
-## What the overlay provides
+### Agent-browser
 
-The overlay adds w8-core browser behavior while retaining Chromium's normal
-desktop build and DevTools support. Its main additions include:
+Agent-browser `0.27.3` connects to the running browser over CDP and performs
+actions or reads observations. It does not include a model-driven agent loop.
 
-- ChromiumRL commands for structured browser capture and model-facing DOM;
-- capture and replay support for named authoring sessions;
-- offline-page support used by replay workflows;
-- w8-core product names, icons, and desktop branding.
+```bash
+docker compose exec browser agent-browser --version
+docker compose exec browser agent-browser --cdp 9222 tab new --label demo
+docker compose exec browser agent-browser --cdp 9222 tab demo
+docker compose exec browser agent-browser --cdp 9222 open https://example.com
+docker compose exec browser agent-browser --cdp 9222 snapshot --interactive --json
+```
+
+The named tab is brought to the foreground before headed actions. From the
+overlay repository root, the same CLI can run on a host with Node.js 24:
+
+```bash
+npm ci --prefix agent-browser
+./agent-browser/node_modules/.bin/agent-browser --cdp http://127.0.0.1:9222 snapshot --interactive --json
+```
+
+## Browser features
+
+The overlay adds structured page observations and named network archives to
+Chromium's normal browsing and DevTools support.
 
 ### ChromiumRL CDP domain
 
@@ -304,7 +326,7 @@ The complete command surface is:
 | `ChromiumRL.getCLSAttribution` | Returns cumulative layout-shift entries and their attributed elements. |
 | `ChromiumRL.getCompositorLayers` | Returns compositor-layer information, optional paint/transform details, and GPU memory estimates from layer geometry. |
 | `ChromiumRL.captureInteraction` | Returns buffered touch, layout, CLS, and compositor signals immediately without performing an interaction; target and duration are ignored. |
-| `ChromiumRL.getVisualHash` | Returns a hash of the current visual state and whether a visual update occurred. |
+| `ChromiumRL.getVisualHash` | Hashes compositor-layer geometry and reports a new compositor frame; it is not a screenshot-pixel hash. |
 | `ChromiumRL.captureStateSnapshot` | Captures the semantic and visual node state used by the earlier state-comparison API. |
 | `ChromiumRL.computeStateDiff` | Compares the current page with a supplied state snapshot. |
 | `ChromiumRL.saveDOMState` | Captures a rich DOM state containing styles, XPath information, and layout geometry. |
@@ -328,7 +350,11 @@ part of the protocol required by its workflow.
 These commands are browser-side APIs. A separate harness may call them over
 the Chrome DevTools Protocol and decide how to store or use their responses.
 
-### Structured capture example
+### Page capture
+
+ChromiumRL page capture reads the rendered page: DOM nodes, accessibility,
+geometry, and browser signals. It returns data to the calling tool; it does
+not create an authoring network archive.
 
 Connect to a page WebSocket returned by `/json/list`, or attach to a page
 target through the browser WebSocket. A CDP client can then send:
@@ -362,137 +388,128 @@ recapturing the live page:
 
 The placeholder represents the complete snapshot object, not a string.
 
-## Authoring capture and replay
+## Authoring
 
-Authoring has two separate browser runs. Capture visits the live site and
-writes an archive. Replay reads that archive. Both runs must use the same
-profile and session name.
+Authoring prepares named website sessions for repeatable browsing, debugging,
+and automation. A session stores responses, selected browser state, and page
+routes; capture writes the session and replay reads it.
 
-`AUTHORING_MODE=off` runs normal browsing and is the default.
+The modes are `off`, `capture`, and `replay`. Normal browsing uses `off`;
+recording a new session needs no browser rebuild.
 
-Capture appends to the named session. Use a new session name for a fresh
-recording.
+### Session setup
 
-### Capture with Docker
+From `wootzapp-browser/docker/`, select the local image and a dedicated
+persistent profile for recordings:
 
 ```bash
-export CHROMIUM_IMAGE_NAME=wootzapp/w8-core:local
-export CHROMIUM_PROFILE_VOLUME=w8-authoring-example
-export CHROMIUM_START_URL=https://example.com
-export AUTHORING_MODE=capture
-export AUTHORING_SESSION=example
-
-docker compose -f docker/compose.yaml up -d --wait --force-recreate
+export CHROMIUM_IMAGE_NAME=wootzapp/w8-core:local CHROMIUM_PROFILE_VOLUME=w8-authoring-example
 ```
 
-Use the browser through noVNC and complete the flow that must be recorded:
+The profile keeps recordings across container restarts. Session names use
+letters, numbers, dots, underscores, and dashes; `.` and `..` are not valid.
 
-```text
-http://127.0.0.1:6080/vnc.html?resize=scale&autoconnect=1&path=websockify
+Open the session profile without recording, for example to sign in:
+
+```bash
+AUTHORING_MODE=off CHROMIUM_START_URL=https://example.com CHROMIUM_HEADLESS=0 docker compose up -d --wait
 ```
 
-Wait for the final requests and client-state snapshot, then check the archive:
+### Capture
+
+Capture browses the live website and records supported HTTP/HTTPS responses,
+redirects, cookies, localStorage, and application routes. Only visited pages
+and requested data are recorded; capture does not record clicks or typing.
+
+```bash
+AUTHORING_MODE=capture AUTHORING_SESSION=example CHROMIUM_START_URL=https://example.com CHROMIUM_HEADLESS=0 docker compose up -d --wait
+```
+
+Headless capture:
+
+```bash
+AUTHORING_MODE=capture AUTHORING_SESSION=example CHROMIUM_START_URL=https://example.com CHROMIUM_HEADLESS=1 docker compose up -d --wait
+```
+
+Complete the flow through noVNC or automation. After the final requests,
+wait three seconds, check the archive, and stop the container:
 
 ```bash
 sleep 3
-docker compose -f docker/compose.yaml exec browser sh -c \
-  'test -s /home/wootz/wootz-browser-sessions/Default/WootzAuthoring/sessions/example/index.jsonl'
-docker compose -f docker/compose.yaml exec browser find \
-  /home/wootz/wootz-browser-sessions/Default/WootzAuthoring/sessions/example \
-  -maxdepth 2 -type f
+docker compose exec browser test -s /home/wootz/wootz-browser-sessions/Default/WootzAuthoring/sessions/example/index.jsonl
+docker compose down
 ```
 
-Stop and remove only the capture container. The named profile volume keeps the
-archive:
+Capture appends to an existing session. Use a different `AUTHORING_SESSION`
+for a fresh recording.
+
+### Replay
+
+Replay restores recorded cookies and localStorage and serves matching
+responses from disk. Page JavaScript runs again; actions come from normal
+browsing or an automation tool. Unmatched proxied requests receive `404`.
 
 ```bash
-docker compose -f docker/compose.yaml stop browser
-docker compose -f docker/compose.yaml rm -f browser
+AUTHORING_MODE=replay AUTHORING_SESSION=example CHROMIUM_START_URL=https://example.com CHROMIUM_HEADLESS=0 docker compose up -d --wait
 ```
 
-### Replay with Docker
-
-Keep `CHROMIUM_IMAGE_NAME`, `CHROMIUM_PROFILE_VOLUME`, and
-`CHROMIUM_START_URL` unchanged. Change only the mode:
+Headless replay:
 
 ```bash
-export AUTHORING_MODE=replay
-
-docker compose -f docker/compose.yaml up -d --wait --force-recreate
-docker compose -f docker/compose.yaml exec browser \
-  agent-browser --cdp 9222 snapshot --interactive --json
+AUTHORING_MODE=replay AUTHORING_SESSION=example CHROMIUM_START_URL=https://example.com CHROMIUM_HEADLESS=1 docker compose up -d --wait
 ```
 
-Replay automatically adds `MAP * 0.0.0.0` as the host resolver rule. Set
-`CHROMIUM_HOST_RESOLVER_RULES` only to replace that rule. Do not set
-`CHROMIUM_RESET_PROFILE=1` for replay; it deletes the archive with the profile.
+Keep the image, profile, session name, and starting URL the same as capture.
+`CHROMIUM_RESET_PROFILE=0` is the default; setting it to `1` deletes recordings.
 
-### Direct browser commands
+Replay adds `MAP * 0.0.0.0` to hostname resolution. This is an extra offline
+guard, not a network firewall. `CHROMIUM_HOST_RESOLVER_RULES` overrides it.
 
-Capture:
+### Native capture and replay
+
+From Chromium's `src/`, capture with a persistent profile:
 
 ```bash
-./out/Release/chrome \
-  --user-data-dir="$HOME/.local/share/w8-authoring" \
-  --remote-debugging-address=127.0.0.1 \
-  --remote-debugging-port=9222 \
-  '--remote-allow-origins=*' \
-  --wootz-authoring-capture \
-  --wootz-authoring-session=example \
-  https://example.com
+./out/Release/chrome --user-data-dir="$HOME/.local/share/w8-authoring" --wootz-authoring-capture --wootz-authoring-session=example https://example.com
 ```
 
-After the final page action, wait three seconds and close the capture browser.
-Replay with the same profile, session, and start URL:
+Wait three seconds after the final requests, close the capture browser, and
+replay with the same profile:
 
 ```bash
-./out/Release/chrome \
-  --user-data-dir="$HOME/.local/share/w8-authoring" \
-  --remote-debugging-address=127.0.0.1 \
-  --remote-debugging-port=9222 \
-  '--remote-allow-origins=*' \
-  --wootz-authoring-replay \
-  --wootz-authoring-session=example \
-  '--host-resolver-rules=MAP * 0.0.0.0' \
-  https://example.com
+./out/Release/chrome --user-data-dir="$HOME/.local/share/w8-authoring" --wootz-authoring-replay --wootz-authoring-session=example '--host-resolver-rules=MAP * 0.0.0.0' https://example.com
 ```
 
-The direct archive is stored at:
+Headless capture:
 
-```text
-~/.local/share/w8-authoring/Default/WootzAuthoring/sessions/example/
-├── index.jsonl
-└── payloads/sha256_...
+```bash
+./out/Release/chrome --headless=new --disable-gpu --user-data-dir="$HOME/.local/share/w8-authoring" --remote-debugging-port=9222 '--remote-allow-origins=*' --wootz-authoring-capture --wootz-authoring-session=example https://example.com
 ```
 
-### Internal flow
+Headless replay, after closing capture:
 
-Capture proxies navigation, document, worker, and service-worker requests.
-It clears IndexedDB, CacheStorage, and service workers, but keeps cookies and
-`localStorage`.
-Each completed response is stored once by content hash under `payloads/`.
-`index.jsonl` holds `response`, `redirect`, `storage_state`, `cookie_state`,
-and `same_document_route` records. Cookies and `localStorage` are sampled after
-page load and two seconds after the last captured response.
+```bash
+./out/Release/chrome --headless=new --disable-gpu --user-data-dir="$HOME/.local/share/w8-authoring" --remote-debugging-port=9222 '--remote-allow-origins=*' --wootz-authoring-replay --wootz-authoring-session=example '--host-resolver-rules=MAP * 0.0.0.0' https://example.com
+```
 
-Replay loads the index, clears live cookies and application storage, restores
-the archived cookies and `localStorage`, then releases page requests. Request
-matching checks the exact request first, followed by normalized fields,
-static/document query fallbacks, scored fields, and document/SPA shell fallbacks.
-An unmatched proxied request receives a `404` replay-miss response.
+### Recording files and limits
 
-WebSocket traffic is not recorded. Replay creates an open, silent WebSocket:
-outgoing frames are discarded and no incoming frames are produced.
+Native recordings live under
+`~/.local/share/w8-authoring/Default/WootzAuthoring/sessions/<session>/`.
+Docker uses the selected profile volume, at
+`/home/wootz/wootz-browser-sessions/Default/WootzAuthoring/sessions/<session>/`.
 
-### Boundaries
-
-- Response bodies larger than 50 MiB are not archived.
-- IndexedDB, CacheStorage, and service workers are cleared but not archived.
-- `HEAD`, `OPTIONS`, server-sent events, and ping requests are not captured;
-  replay returns a synthetic `204` for them.
+- `index.jsonl` stores response, redirect, storage, cookie, and route records.
+- `payloads/` stores response bodies by content hash; identical bodies share a file.
+- Capture clears IndexedDB, CacheStorage, and service workers but keeps cookies
+  and localStorage. Replay clears live state before restoring recorded values.
+- Cookie and localStorage snapshots run after page load and two seconds after
+  the last captured response.
+- Response bodies over 50 MiB are not archived. IndexedDB, CacheStorage, and
+  service workers are not archived.
+- `HEAD`, `OPTIONS`, server-sent events, and ping requests are skipped; replay
+  returns an empty `204`. WebSockets open silently without recorded messages.
 - Downloads, prefetch, DevTools, and early-hints factories are not proxied.
-  Keep the resolver rule enabled for an offline boundary.
-- If both mode flags are supplied, replay mode takes precedence.
 
 ## Repository layout
 
